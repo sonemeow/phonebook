@@ -1,84 +1,144 @@
 #include <QCoreApplication>
-#include <QDebug>
+#include <QTextStream>
+#include <QDate>
+#include "core/FileStorage.h"
 #include "core/Validators.h"
 
-static int failures = 0;
+static QTextStream in(stdin);
+static QTextStream out(stdout);
 
-static void check(bool cond, const QString& label) {
-    if (cond) {
-        qDebug().noquote() << "  OK   " << label;
-    } else {
-        qDebug().noquote() << "  FAIL " << label;
-        ++failures;
+static QString readLine(const QString& prompt) {
+    out << prompt;
+    out.flush();
+    return in.readLine().trimmed();
+}
+
+static QString phoneTypeName(PhoneType t) {
+    switch (t) {
+        case PhoneType::Work:   return "рабочий";
+        case PhoneType::Home:   return "домашний";
+        case PhoneType::Office: return "служебный";
+    }
+    return "?";
+}
+
+static PhoneType parsePhoneType(int n) {
+    switch (n) {
+        case 2:  return PhoneType::Home;
+        case 3:  return PhoneType::Office;
+        default: return PhoneType::Work;
     }
 }
 
-static void testNames() {
-    qDebug() << "== Names ==";
-    check( Validators::isValidName("Иван"),               "Иван");
-    check( Validators::isValidName("  Пётр  "),           "  Пётр   (trim)");
-    check( Validators::isValidName("Анна-Мария"),         "Анна-Мария");
-    check( Validators::isValidName("Жан Поль"),           "Жан Поль");
-    check( Validators::isValidName("Иван2"),              "Иван2");
-    check(!Validators::isValidName("-Иван"),              "-Иван");
-    check(!Validators::isValidName("Иван-"),              "Иван-");
-    check(!Validators::isValidName("Ив--ан"),             "Ив--ан");
-    check(!Validators::isValidName("123Иван"),            "123Иван");
-    check(!Validators::isValidName("Иван!"),              "Иван!");
-    check(!Validators::isValidName("   "),                "   ");
+static void printContact(const Contact& c) {
+    out << "  #" << c.id << " " << c.lastName << " " << c.firstName;
+    if (!c.middleName.isEmpty()) out << " " << c.middleName;
+    out << "\n      email: " << c.email;
+    if (!c.address.isEmpty()) out << ", адрес: " << c.address;
+    if (c.birthDate.isValid())
+        out << ", дата рожд.: " << c.birthDate.toString("dd.MM.yyyy");
+    out << "\n      телефоны:";
+    for (const PhoneNumber& p : c.phones)
+        out << " [" << phoneTypeName(p.type) << ": " << p.number << "]";
+    out << "\n";
 }
 
-static void testEmails() {
-    qDebug() << "== Emails ==";
-    check( Validators::isValidEmail("user1@mail"),        "user1@mail");
-    check( Validators::isValidEmail("  user1 @ mail  "),  "user1 @ mail (normalize)");
-    check(!Validators::isValidEmail("user@"),             "user@");
-    check(!Validators::isValidEmail("@mail"),             "@mail");
-    check(!Validators::isValidEmail("user.name@mail"),    "user.name@mail");
-    check(!Validators::isValidEmail("пользователь@mail"), "кириллица в email");
-    check(!Validators::isValidEmail("user@@mail"),        "user@@mail");
+static Contact readContactFields() {
+    Contact c;
+    c.lastName   = Validators::normalizeName(readLine("Фамилия: "));
+    c.firstName  = Validators::normalizeName(readLine("Имя: "));
+    c.middleName = Validators::normalizeName(readLine("Отчество (Enter — пропустить): "));
+    c.address    = readLine("Адрес (Enter — пропустить): ");
+
+    QString bd = readLine("Дата рождения dd.MM.yyyy (Enter — пропустить): ");
+    if (!bd.isEmpty())
+        c.birthDate = QDate::fromString(bd, "dd.MM.yyyy");
+
+    c.email = Validators::normalizeEmail(readLine("Email: "));
+
+    while (true) {
+        QString ph = readLine("Телефон (рабочий; Enter — закончить): ");
+        if (ph.isEmpty()) break;
+        if (!Validators::isValidPhone(ph)) {
+            out << "  Некорректный телефон. Попробуйте ещё раз.\n";
+            continue;
+        }
+        PhoneNumber pn;
+        pn.type   = PhoneType::Work;
+        pn.number = Validators::normalizePhone(ph);
+        c.phones.append(pn);
+    }
+    return c;
 }
 
-static void testPhones() {
-    qDebug() << "== Phones ==";
-    check( Validators::isValidPhone("+78121234567"),       "+78121234567");
-    check( Validators::isValidPhone("88121234567"),        "88121234567");
-    check( Validators::isValidPhone("+7(812)1234567"),     "+7(812)1234567");
-    check( Validators::isValidPhone("8(812)1234567"),      "8(812)1234567");
-    check( Validators::isValidPhone("+7(812)123-45-67"),   "+7(812)123-45-67");
-    check( Validators::isValidPhone("8(812)123-45-67"),    "8(812)123-45-67");
-    check(!Validators::isValidPhone("+7812123456"),        "слишком короткий");
-    check(!Validators::isValidPhone("+781212345678"),      "слишком длинный");
-    check(!Validators::isValidPhone("78121234567"),        "без +7/8");
-    check(!Validators::isValidPhone("abc"),                "буквы");
-}
-
-static void testDates() {
-    qDebug() << "== Dates ==";
-    const QDate today = QDate::currentDate();
-    check( Validators::isValidBirthDate(today.addDays(-1)), "вчера");
-    check(!Validators::isValidBirthDate(today),             "сегодня");
-    check(!Validators::isValidBirthDate(today.addDays(1)),  "завтра");
-    check( Validators::isValidBirthDate(QDate(2000, 2, 29)),"29.02.2000");
-    check(!Validators::isValidBirthDate(QDate(2001, 2, 29)),"29.02.2001");
-    check(!Validators::isValidBirthDate(QDate(2000, 4, 31)),"31.04.2000");
-    check(!Validators::isValidBirthDate(QDate()),           "пустая дата");
+static bool validateContact(const Contact& c) {
+    if (!Validators::isValidName(c.lastName))   { out << "Ошибка: фамилия.\n";   return false; }
+    if (!Validators::isValidName(c.firstName))  { out << "Ошибка: имя.\n";       return false; }
+    if (!c.middleName.isEmpty() && !Validators::isValidName(c.middleName))
+        { out << "Ошибка: отчество.\n"; return false; }
+    if (!Validators::isValidEmail(c.email))     { out << "Ошибка: email.\n";     return false; }
+    if (c.phones.isEmpty())                     { out << "Ошибка: нужен хотя бы 1 телефон.\n"; return false; }
+    if (c.birthDate.isValid() && !Validators::isValidBirthDate(c.birthDate))
+        { out << "Ошибка: дата рождения должна быть в прошлом.\n"; return false; }
+    return true;
 }
 
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
 
-    testNames();
-    testEmails();
-    testPhones();
-    testDates();
-
-    qDebug() << "== Summary ==";
-    if (failures == 0) {
-        qDebug() << "ALL TESTS PASSED";
-        return 0;
-    } else {
-        qDebug() << failures << "TEST(S) FAILED";
+    FileStorage storage;
+    if (!storage.open("contacts.json")) {
+        out << "Не удалось открыть contacts.json\n";
         return 1;
     }
+
+    while (true) {
+        out << "\n=== Телефонный справочник ===\n"
+            << "1. Показать все\n"
+            << "2. Добавить\n"
+            << "3. Найти\n"
+            << "4. Удалить по id\n"
+            << "0. Выход\n";
+        QString choice = readLine("> ");
+
+        if (choice == "0") break;
+
+        if (choice == "1") {
+            const auto all = storage.loadAll();
+            if (all.isEmpty()) { out << "Список пуст.\n"; continue; }
+            for (const Contact& c : all) printContact(c);
+        }
+        else if (choice == "2") {
+            Contact c = readContactFields();
+            if (!validateContact(c)) continue;
+            if (storage.add(c)) out << "Добавлен контакт #" << c.id << "\n";
+            else                out << "Не удалось сохранить.\n";
+        }
+        else if (choice == "3") {
+            QString q = readLine("Поиск (по ФИО/email/телефону): ").toLower();
+            const auto all = storage.loadAll();
+            bool found = false;
+            for (const Contact& c : all) {
+                bool match = c.lastName.toLower().contains(q)
+                          || c.firstName.toLower().contains(q)
+                          || c.middleName.toLower().contains(q)
+                          || c.email.toLower().contains(q);
+                for (const PhoneNumber& p : c.phones)
+                    if (p.number.contains(q)) match = true;
+                if (match) { printContact(c); found = true; }
+            }
+            if (!found) out << "Ничего не найдено.\n";
+        }
+        else if (choice == "4") {
+            int id = readLine("id для удаления: ").toInt();
+            if (storage.remove(id)) out << "Удалён #" << id << "\n";
+            else                    out << "Не найден.\n";
+        }
+        else {
+            out << "Неизвестная команда.\n";
+        }
+        out.flush();
+    }
+    out << "До свидания.\n";
+    return 0;
 }
