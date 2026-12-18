@@ -3,4 +3,4 @@ build-*/
 *.user
 CMakeLists.txt.user
 .qtc_clangd/
-*.autosave
+*.autosave.vscode/
