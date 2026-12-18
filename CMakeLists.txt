@@ -14,6 +14,9 @@ add_executable(phonebook
     core/Contact.h
     core/Validators.h
     core/Validators.cpp
+    core/IContactStorage.h
+    core/FileStorage.h
+    core/FileStorage.cpp
 )
 
 target_include_directories(phonebook PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
